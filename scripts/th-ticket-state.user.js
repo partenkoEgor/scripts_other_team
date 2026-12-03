@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TH Management — Состояние тикетов
 // @namespace    th-management-ticket-state
-// @version      1.4
+// @version      1.5
 // @description  Кнопка «Состояние тикетов» на странице списка платёжных запросов: по списку Ticket ID (или по тикетам на экране) спрашивает сайт и показывает текущее состояние каждого тикета — External Status, Transaction ID, Inside comment, User ID, ГЕО, реферала, агента и субагента, дату последнего обновления из истории тикета — со сводкой, таблицей для копирования и файлом Excel (общий лист и по листу на каждый External Status). Только читает: окна Edit не открываются, в тикетах ничего не меняется.
 // @match        https://th-managment.com/en/admin/backoffice/paymentsupport*
 // @match        https://managment.io/en/admin/backoffice/paymentsupport*
@@ -1467,6 +1467,36 @@
     apply();
   }
 
+  // ---------------------------------------------------------------------------
+  // stylePill — единый вид плавающих кнопок во всех скриптах отдела: тёмная
+  // «таблетка», цветная точка и рамка в цвет кнопки. Точка — псевдоэлемент,
+  // поэтому смена textContent её не стирает. Класс tts-pulse — точка пульсирует.
+  // ---------------------------------------------------------------------------
+  function stylePill(btn, accent) {
+    if (!document.getElementById('tts-pill-style')) {
+      const st = document.createElement('style');
+      st.id = 'tts-pill-style';
+      st.textContent =
+        '.tts-pill{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:999px;' +
+        'background:rgba(12,18,35,.9);border:1px solid var(--pill-b);color:var(--pill-t);' +
+        'font:600 13px system-ui,Arial,sans-serif;line-height:1.2;cursor:pointer;' +
+        'box-shadow:0 4px 12px rgba(0,0,0,.25);user-select:none;white-space:nowrap;}' +
+        '.tts-pill::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--pill-a);flex-shrink:0;}' +
+        '.tts-pill:hover:not(:disabled){border-color:var(--pill-a);box-shadow:0 4px 14px rgba(0,0,0,.3),0 0 10px var(--pill-g);}' +
+        '.tts-pill.tts-pulse::before{animation:tts-pulse 1.2s ease-in-out infinite;}' +
+        '@keyframes tts-pulse{0%,100%{opacity:1;}50%{opacity:.3;}}';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    const h = accent.replace('#', '');
+    const rgb = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const tint = rgb.map((c) => Math.round(c * 0.45 + 255 * 0.55));
+    btn.classList.add('tts-pill');
+    btn.style.setProperty('--pill-a', accent);
+    btn.style.setProperty('--pill-b', 'rgba(' + rgb.join(',') + ',.55)');
+    btn.style.setProperty('--pill-g', 'rgba(' + rgb.join(',') + ',.35)');
+    btn.style.setProperty('--pill-t', 'rgb(' + tint.join(',') + ')');
+  }
+
   function addButton() {
     if (document.getElementById('th-ticket-state-btn')) return;
     const btn = document.createElement('button');
@@ -1479,17 +1509,8 @@
       left: '72px',
       bottom: '24px',
       zIndex: 99999,
-      padding: '8px 14px',
-      background: '#4F6D8F',
-      color: '#fff',
-      border: 'none',
-      borderRadius: '999px',
-      fontFamily: 'system-ui,Arial,sans-serif',
-      fontSize: '13px',
-      fontWeight: '600',
-      cursor: 'pointer',
-      boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
     });
+    stylePill(btn, '#7fa3cc');
     btn.addEventListener('click', () => {
       try {
         runTicketStateCheck();
