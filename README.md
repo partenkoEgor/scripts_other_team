@@ -14,7 +14,7 @@ Tampermonkey-скрипты для TH Management. Скрипты **обновл�
 
 ## Состояние тикетов
 
-`scripts/th-ticket-state.user.js` — текущая версия: **1.3**. Работает на странице **List of payment queries** (`…/en/admin/backoffice/paymentsupport`) на трёх доменах: th-managment.com, managment.io, my-managment.com.
+`scripts/th-ticket-state.user.js` — текущая версия: **1.4**. Работает на странице **List of payment queries** (`…/en/admin/backoffice/paymentsupport`) на трёх доменах: th-managment.com, managment.io, my-managment.com.
 
 ### Что делает
 
@@ -31,8 +31,9 @@ Tampermonkey-скрипты для TH Management. Скрипты **обновл�
 | Реферал | реферал тикета (`nameRef`) |
 | Агент | агент тикета (`nameAgent`) |
 | Субагент | субагент тикета |
+| Date of ticket update | дата и время **самой свежей** записи в истории тикета (колонка «Date of ticket update» в History, с 1.4). Если историю прочитать не удалось — «история не загрузилась» |
 
-**Скрипт только читает**: окна Edit не открываются, в тикетах ничего не меняется.
+**Скрипт только читает**: окна Edit не открываются, в тикетах ничего не меняется. Для колонки Date of ticket update он по каждому найденному тикету читает его историю (тот же запрос, что окно History), поэтому на больших списках проверка идёт дольше — прогресс виден в окне.
 
 ### Как пользоваться
 
