@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         TH Management — Состояние тикетов
 // @namespace    th-management-ticket-state
-// @version      1.3
-// @description  Кнопка «Состояние тикетов» на странице списка платёжных запросов: по списку Ticket ID (или по тикетам на экране) спрашивает сайт и показывает текущее состояние каждого тикета — External Status, Transaction ID, Inside comment, User ID, ГЕО, реферала, агента и субагента — со сводкой, таблицей для копирования и файлом Excel (общий лист и по листу на каждый External Status). Только читает: окна Edit не открываются, в тикетах ничего не меняется.
+// @version      1.4
+// @description  Кнопка «Состояние тикетов» на странице списка платёжных запросов: по списку Ticket ID (или по тикетам на экране) спрашивает сайт и показывает текущее состояние каждого тикета — External Status, Transaction ID, Inside comment, User ID, ГЕО, реферала, агента и субагента, дату последнего обновления из истории тикета — со сводкой, таблицей для копирования и файлом Excel (общий лист и по листу на каждый External Status). Только читает: окна Edit не открываются, в тикетах ничего не меняется.
 // @match        https://th-managment.com/en/admin/backoffice/paymentsupport*
 // @match        https://managment.io/en/admin/backoffice/paymentsupport*
 // @match        https://my-managment.com/en/admin/backoffice/paymentsupport*
@@ -42,6 +42,10 @@
     precheckMaxPages: 20,
     // Сколько ждать, пока страница сама отправит запрос списка после Apply (мс)
     precheckTemplateTimeout: 10000,
+    // История тикета (колонка Date of ticket update): сколько тикетов
+    // спрашивать одновременно и пауза между запросами одного потока (мс)
+    historyConcurrency: 2,
+    historyBetweenRequestsDelay: 200,
   };
 
   // ------------------------------------------------------------------
@@ -390,6 +394,118 @@
       if (c < chunks.length - 1) await sleep(CONFIG.precheckBetweenRequestsDelay);
     }
     return { ok: true, rows };
+  }
+
+  // ИСТОРИЯ ТИКЕТА — колонка Date of ticket update.
+  //
+  // В выдаче списка этой даты нет, поэтому по каждому найденному тикету
+  // скрипт отдельно читает его историю — тем же запросом, что окно History
+  // (и In Progress Finder): POST /admin/backoffice/paymentsupporthistory.
+  // Берётся самая свежая запись истории — её dateEdit, колонка
+  // «Date of ticket update». Запрос только ЧИТАЕТ.
+  function historyHeaders() {
+    const h = {
+      'X-Requested-With': 'XMLHttpRequest',
+      Accept: 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    };
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta && meta.getAttribute('content')) h['X-CSRF-TOKEN'] = meta.getAttribute('content');
+    return h;
+  }
+
+  // Самая свежая дата среди строк истории. Формат сайта «2026-10-31 21:12:14»
+  // сравнивается как строка; если формат другой — берём первую строку
+  // (сайт отдаёт новые записи сверху).
+  function latestHistoryDate(data) {
+    const dates = (Array.isArray(data) ? data : [])
+      .map((r) => (r && r.dateEdit != null ? String(r.dateEdit).trim() : ''))
+      .filter(Boolean);
+    if (dates.length === 0) return '';
+    const iso = /^\d{4}-\d{2}-\d{2}/;
+    if (!dates.every((d) => iso.test(d))) return dates[0];
+    return dates.reduce((best, d) => (d > best ? d : best));
+  }
+
+  // { kind: 'ok', date } / { kind: 'expired' } / { kind: 'retry' | 'error', detail }
+  async function fetchHistoryDate(ticketId) {
+    let resp;
+    try {
+      resp = await nativeFetch().call(window, '/admin/backoffice/paymentsupporthistory', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: historyHeaders(),
+        body: 'ticketId=' + encodeURIComponent(ticketId) + '&is_iframe=1',
+      });
+    } catch (e) {
+      return { kind: 'retry', detail: 'запрос не дошёл до сайта' };
+    }
+    let text = '';
+    try {
+      text = await resp.text();
+    } catch (e) {
+      return { kind: 'retry', detail: 'ответ сайта оборвался' };
+    }
+    if (resp.status === 401 || resp.status === 419) return { kind: 'expired' };
+    if (!resp.ok) {
+      return RETRYABLE_HTTP.includes(resp.status)
+        ? { kind: 'retry', detail: `сайт ответил ${resp.status}` }
+        : { kind: 'error', detail: `сайт ответил ${resp.status}` };
+    }
+    if (/^\s*</.test(text)) return { kind: 'expired' };
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch (e) {
+      return { kind: 'retry', detail: 'ответ сайта не читается' };
+    }
+    if (!json || json.success === false || !Array.isArray(json.data)) {
+      return { kind: 'error', detail: 'история пришла не в том виде' };
+    }
+    return { kind: 'ok', date: latestHistoryDate(json.data) };
+  }
+
+  // Даты по списку тикетов: Map ticketId → дата ('' — истории нет;
+  // HISTORY_FAILED — не загрузилась). { ok: true, dates } или
+  // { ok: false, expired | cancelled }.
+  const HISTORY_FAILED = 'история не загрузилась';
+  async function queryHistoryDates(ids, { onProgress, isCancelled } = {}) {
+    const dates = new Map();
+    let next = 0;
+    let done = 0;
+    let expired = false;
+    const worker = async () => {
+      while (next < ids.length && !expired) {
+        if (isCancelled && isCancelled()) return;
+        const id = ids[next++];
+        let res;
+        for (let attempt = 0; ; attempt++) {
+          if (isCancelled && isCancelled()) return;
+          res = await fetchHistoryDate(id);
+          if (res.kind !== 'retry' || attempt >= CONFIG.precheckRetries) break;
+          await sleep(CONFIG.precheckRetryDelay * (attempt + 1));
+        }
+        if (res.kind === 'expired') {
+          expired = true;
+          return;
+        }
+        if (res.kind === 'ok') {
+          dates.set(id, res.date);
+        } else {
+          dates.set(id, HISTORY_FAILED);
+          console.warn(`[TicketState] История #${id}: ${res.detail}`);
+        }
+        done++;
+        if (onProgress) onProgress(done, ids.length);
+        await sleep(CONFIG.historyBetweenRequestsDelay);
+      }
+    };
+    const n = Math.max(1, Math.min(CONFIG.historyConcurrency, ids.length));
+    await Promise.all(Array.from({ length: n }, worker));
+    if (expired) return { ok: false, expired: true };
+    if (isCancelled && isCancelled()) return { ok: false, cancelled: true };
+    return { ok: true, dates };
   }
 
   // Своего запроса у скрипта нет, пока страница не отправила свой. Таблица
@@ -921,6 +1037,28 @@
           );
           return;
         }
+        // Дата последнего обновления — из истории каждого найденного тикета
+        const foundIds = ids.filter((id) => res.rows.has(id));
+        if (foundIds.length > 0) {
+          say(`Читаю историю тикетов… 0 из ${foundIds.length}`);
+          const hist = await queryHistoryDates(foundIds, {
+            isCancelled: cancelled,
+            onProgress: (done, total) => {
+              if (!cancelled()) say(`Читаю историю тикетов… ${done} из ${total}`);
+            },
+          });
+          if (cancelled()) return;
+          if (!hist.ok) {
+            say(
+              'СЕССИЯ ИСТЕКЛА: при чтении истории сайт ответил страницей входа. Обнови страницу и войди заново.',
+              '#B00020'
+            );
+            return;
+          }
+          hist.dates.forEach((date, id) => {
+            res.rows.get(id).historyDate = date;
+          });
+        }
         close();
         onDone(ids, res.rows, sourceLabel);
       } catch (e) {
@@ -967,9 +1105,9 @@
     const extraNote = (v) => (v === undefined ? 'нет данных' : v);
     const header = [
       'Ticket ID', 'External Status', 'Transaction ID', 'Inside comment',
-      'User ID', 'ГЕО', 'Реферал', 'Агент', 'Субагент',
+      'User ID', 'ГЕО', 'Реферал', 'Агент', 'Субагент', 'Date of ticket update',
     ];
-    const widths = [14, 28, 18, 40, 14, 14, 24, 24, 32];
+    const widths = [14, 28, 18, 40, 14, 14, 24, 24, 32, 22];
     const NOT_FOUND = 'сайт не нашёл по фильтру';
     const tableRows = ids.map((id) => {
       const row = rows.get(id);
@@ -977,7 +1115,7 @@
       return [
         id, row.externalStatus, row.transactionId, row.insideComment,
         row.userId, extraNote(row.geo), extraNote(row.referral),
-        extraNote(row.agent), row.subagent,
+        extraNote(row.agent), row.subagent, row.historyDate || '',
       ];
     });
     window.__thTicketState = tableRows.map((r) =>
@@ -986,6 +1124,7 @@
 
     const byStatus = countByStatus(found.map((id) => ({ externalStatus: rows.get(id).externalStatus })));
     const withTx = found.filter((id) => rows.get(id).transactionId !== '').length;
+    const historyFailed = found.filter((id) => rows.get(id).historyDate === HISTORY_FAILED).length;
     const states = found.map((id) => parseAgentFiles(rows.get(id).agentFiles).state);
     const filesFilled = states.filter((st) => st === 'filled').length;
     const filesEmpty = states.filter((st) => st === 'empty').length;
@@ -1009,6 +1148,9 @@
         `Agent's files: есть файлы ${filesFilled}, пусто ${filesEmpty}` +
           (filesMissing > 0 ? `, нет данных ${filesMissing} (колонки нет в ответе сайта)` : '')
       );
+      if (historyFailed > 0) {
+        lines.push(`Date of ticket update: история не загрузилась у ${historyFailed} — попробуй проверить их ещё раз`);
+      }
     }
     lines.push('', 'Скрипт только читал — в тикетах ничего не менялось.');
 
@@ -1365,7 +1507,7 @@
       hint:
         'Скрипт только читает: спросит сайт о каждом тикете и покажет его текущее состояние — ' +
         'External Status, Transaction ID, Inside comment, User ID, ГЕО, реферала, ' +
-        'агента и субагента — с файлом Excel. Окна Edit не открываются, в тикетах ничего не меняется. Вставь список ' +
+        'агента, субагента и Date of ticket update (последняя запись истории) — с файлом Excel. Окна Edit не открываются, в тикетах ничего не меняется. Вставь список ' +
         'Ticket ID — по одному в строке — или проверь тикеты, которые сейчас на экране.',
       logName: 'Состояние тикетов',
       onDone: showTicketStateReport,
