@@ -4,11 +4,38 @@ Tampermonkey-скрипты для TH Management. Скрипты **обновл�
 
 ## Установка
 
-Открыть ссылку в браузере с установленным [Tampermonkey](https://www.tampermonkey.net/) и подтвердить установку:
+### 1. Поставить Tampermonkey
 
-- [TH Management — Состояние тикетов](https://raw.githubusercontent.com/partenkoEgor/scripts_other_team/main/scripts/th-ticket-state.user.js)
+1. Открыть [Tampermonkey в Chrome Web Store](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) (для Edge — [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd)) и нажать **«Установить» / «Добавить в Chrome»**, затем **«Добавить расширение»**.
+2. Закрепить значок: нажать на пазл 🧩 справа от адресной строки и на 📌 рядом с Tampermonkey — так удобнее проверять, что скрипт работает.
 
-После установки проверить в панели Tampermonkey, что скрипт **включён** (переключатель в списке), и перезагрузить вкладку с админкой.
+### 2. Выдать Tampermonkey разрешения
+
+Без этого шага Tampermonkey установится, но **скрипты не будут запускаться** — частая причина «кнопки нет».
+
+1. Открыть в адресной строке `chrome://extensions` (в Edge — `edge://extensions`).
+2. У Tampermonkey нажать **«Сведения» (Details)**.
+3. Включить переключатель **«Разрешить пользовательские скрипты» (Allow User Scripts)**. Он есть в Chrome 138 и новее. В более старом Chrome такого переключателя нет — тогда включить **«Режим разработчика» (Developer mode)** в правом верхнем углу страницы расширений.
+4. Там же, в **«Доступ к сайтам» (Site access)**, выбрать **«На всех сайтах» (On all sites)**. Если политика компании так не даёт — выбрать «На определённых сайтах» и добавить `https://th-managment.com`, `https://managment.io`, `https://my-managment.com`.
+5. Перезапускать браузер не нужно, но открытые вкладки админки надо обновить (F5).
+
+Если Tampermonkey сам показывает жёлтую плашку про разрешения — сделать то, что в ней написано: это тот же переключатель.
+
+### 3. Установить скрипт
+
+1. Открыть ссылку — Tampermonkey сам откроет страницу установки:
+   - [TH Management — Состояние тикетов](https://raw.githubusercontent.com/partenkoEgor/scripts_other_team/main/scripts/th-ticket-state.user.js)
+2. Нажать **«Установить» (Install)**. Если открылся просто текст скрипта — значит, не сделан шаг 2 или Tampermonkey выключен.
+
+### 4. Проверить
+
+1. Открыть **List of payment queries** (`…/en/admin/backoffice/paymentsupport`) и обновить страницу.
+2. Слева внизу должна появиться кнопка **«Состояние тикетов»**, а на значке Tampermonkey — цифра 1 (на странице работает один скрипт).
+3. Если кнопки нет: значок Tampermonkey → **«Панель управления» (Dashboard)** → у скрипта включён переключатель «Включено»; затем ещё раз проверить шаг 2 и обновить вкладку.
+
+### Обновления
+
+Скрипт обновляется сам: Tampermonkey периодически сверяет версию. Чтобы получить новую версию сразу: значок Tampermonkey → **«Утилиты» / «Проверить обновления пользовательских скриптов»** (Check for userscript updates), затем обновить вкладку.
 
 ---
 
