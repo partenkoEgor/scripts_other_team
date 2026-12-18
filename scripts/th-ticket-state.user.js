@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         TH Management — Состояние тикетов
 // @namespace    th-management-ticket-state
-// @version      1.6
-// @description  Кнопка «Состояние тикетов» на странице списка платёжных запросов: по списку Ticket ID (или по тикетам на экране) спрашивает сайт и показывает текущее состояние каждого тикета — External Status, Transaction ID, Inside comment, User ID, ГЕО, реферала, агента и субагента, дату последнего обновления и последнего pay_mena в колонке Admin из истории тикета — со сводкой, таблицей для копирования и файлом Excel (общий лист и по листу на каждый External Status). Только читает: окна Edit не открываются, в тикетах ничего не меняется.
+// @version      1.7
+// @description  Кнопка «Состояние тикетов» на странице списка платёжных запросов: по списку Ticket ID (или по тикетам на экране) спрашивает сайт и показывает текущее состояние каждого тикета — External Status, Transaction ID, Inside comment, User ID, ГЕО, реферала, агента и субагента, дату последнего обновления и последнего pay_mena в колонке Admin из истории тикета — со сводкой (сколько в финальном статусе — Closed, Credited, Credited (Fraud), Credited to another account by agent, Approved by agent, Adjusted the amount), таблицей для копирования и файлом Excel (лист «Итоги», общий лист и по листу на каждый External Status). Только читает: окна Edit не открываются, в тикетах ничего не меняется.
 // @match        https://th-managment.com/en/admin/backoffice/paymentsupport*
 // @match        https://managment.io/en/admin/backoffice/paymentsupport*
 // @match        https://my-managment.com/en/admin/backoffice/paymentsupport*
@@ -877,11 +877,15 @@
   // side? }]. Шапка жирная и закреплена, на основной таблице автофильтр. Стили —
   // как у файла дублей.
   //
+  // boldRows — номера строк rows (с нуля), которые пишутся жирным (итоги);
+  // noFilter — лист без автофильтра (лист «Итоги»).
+  //
   // side — таблица справа от основной через один пустой столбец (сводка):
   // { header: [...], widths: [...], rows: [[...]], boldLastRow? }. Её строки идут
   // в те же строки листа, что и основная таблица, начиная с шапки.
   function buildSheetsXlsx(sheets) {
     const style = { header: 1, number: 2, text: 3 };
+    const boldStyle = { text: style.header, number: 4 };
     const names = xlsxSheetNames(sheets.map((sh) => sh.name));
     const sheetXml = sheets.map((sh) => {
       const lastCol = xlsxColumn(Math.max(0, sh.header.length - 1));
@@ -903,7 +907,8 @@
       ];
       for (let i = 0; i < total; i++) {
         const r = i + 2;
-        const main = sh.rows[i] ? sh.rows[i].map((v, c) => xlsxCell(`${xlsxColumn(c)}${r}`, v, style)).join('') : '';
+        const rowStyle = sh.boldRows && sh.boldRows.includes(i) ? boldStyle : style;
+        const main = sh.rows[i] ? sh.rows[i].map((v, c) => xlsxCell(`${xlsxColumn(c)}${r}`, v, rowStyle)).join('') : '';
         const extra =
           side && side.rows[i]
             ? sideCells(side.rows[i], r, false, side.boldLastRow && i === side.rows.length - 1)
@@ -924,7 +929,7 @@
         '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
         (cols ? `<cols>${cols}</cols>` : '') +
         `<sheetData>${rows.join('')}</sheetData>` +
-        `<autoFilter ref="A1:${lastCol}${sh.rows.length + 1}"/>` +
+        (sh.noFilter ? '' : `<autoFilter ref="A1:${lastCol}${sh.rows.length + 1}"/>`) +
         '</worksheet>'
       );
     });
@@ -937,11 +942,12 @@
       '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' +
       '<border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border></borders>' +
       '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-      '<cellXfs count="4">' +
+      '<cellXfs count="5">' +
       '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
       '<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"/>' +
       '<xf numFmtId="1" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>' +
       '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>' +
+      '<xf numFmtId="1" fontId="1" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>' +
       '</cellXfs>' +
       '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
       '</styleSheet>';
@@ -982,6 +988,7 @@
           sheets
             .map(
               (sh, i) =>
+                sh.noFilter ? '' :
                 `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">` +
                 `'${xmlEscape(names[i].replace(/'/g, "''"))}'!$A$1:$${xlsxColumn(Math.max(0, sh.header.length - 1))}$${sh.rows.length + 1}` +
                 '</definedName>'
@@ -1273,6 +1280,30 @@
   // состоянии сейчас, — с файлом Excel. Строки идут в порядке списка;
   // тикеты, которых сайт не нашёл, тоже попадают в файл — с пометкой.
   // ------------------------------------------------------------------
+  // Финальные статусы тикета — как в фильтре External Status на сайте. Узнаём
+  // по номеру в начале («246 Closed (M)»), а без номера — по названию: регистр,
+  // лишние пробелы, «(M)» в конце и «(Deposit)» не важны.
+  const FINAL_STATUSES = [
+    { code: '246', label: '246 Closed (M)', name: 'closed' },
+    { code: '219', label: '219 Credited (M)', name: 'credited' },
+    { code: '221', label: '221 Credited (Fraud) (M)', name: 'credited (fraud)' },
+    { code: '243', label: '243 Credited to another account by agent (M)', name: 'credited to another account by agent' },
+    { code: '225', label: '225 Approved by agent (M)', name: 'approved by agent' },
+    { code: '231', label: '231 Adjusted the amount (Deposit) (M)', name: 'adjusted the amount' },
+  ];
+
+  // Какой из финальных статусов у тикета, или null
+  function finalStatusOf(externalStatus) {
+    const raw = String(externalStatus || '').replace(/\s+/g, ' ').trim();
+    const m = raw.match(/^(\d+)\s*(.*)$/);
+    if (m) return FINAL_STATUSES.find((f) => f.code === m[1]) || null;
+    const name = raw.toLowerCase()
+      .replace(/\s*\(deposit\)/g, '')
+      .replace(/\s*\(m\)$/, '')
+      .trim();
+    return FINAL_STATUSES.find((f) => f.name === name) || null;
+  }
+
   function showTicketStateReport(ids, rows, sourceLabel) {
     const found = ids.filter((id) => rows.has(id));
     const notFound = ids.filter((id) => !rows.has(id));
@@ -1307,6 +1338,13 @@
     const filesFilled = states.filter((st) => st === 'filled').length;
     const filesEmpty = states.filter((st) => st === 'empty').length;
     const filesMissing = states.filter((st) => st === 'missing').length;
+    const finalCounts = new Map(FINAL_STATUSES.map((f) => [f, 0]));
+    found.forEach((id) => {
+      const f = finalStatusOf(rows.get(id).externalStatus);
+      if (f) finalCounts.set(f, finalCounts.get(f) + 1);
+    });
+    const finalTotal = [...finalCounts.values()].reduce((a, b) => a + b, 0);
+    const percent = (n) => (found.length > 0 ? `${Math.round((n / found.length) * 100)}%` : '0%');
     const lines = [
       'СОСТОЯНИЕ ТИКЕТОВ',
       `Проверено: ${ids.length} (${sourceLabel}), сайт нашёл: ${found.length}`,
@@ -1318,6 +1356,12 @@
       );
     }
     if (found.length > 0) {
+      lines.push(
+        '',
+        `В финальном статусе: ${finalTotal} из ${found.length} (${percent(finalTotal)}), ` +
+          `не в финальном: ${found.length - finalTotal}`
+      );
+      FINAL_STATUSES.forEach((f) => lines.push(`  • ${f.label}: ${finalCounts.get(f)}`));
       lines.push('', 'External Status:');
       byStatus.forEach(([name, count]) => lines.push(`  • ${name || '(пусто)'}: ${count}`));
       lines.push(
@@ -1345,16 +1389,47 @@
       blocks.push({ label: `Сайт не нашёл (${notFound.length}) — Ticket ID:`, text: notFound.join('\n') });
     }
 
+    // Лист «Итоги» — первый в файле: те же цифры, что в сводке окна.
+    // Жирным — строки-заголовки разделов.
+    const summarySheet = () => {
+      const out = [];
+      const bold = [];
+      const add = (label, value, isBold) => {
+        if (isBold) bold.push(out.length);
+        out.push(value === undefined ? [label] : [label, value]);
+      };
+      const gap = () => out.push([]);
+      add('Проверено тикетов', ids.length, true);
+      add('Сайт нашёл', found.length);
+      add('Сайт не нашёл по фильтру', notFound.length);
+      gap();
+      add('В финальном статусе', finalTotal, true);
+      FINAL_STATUSES.forEach((f) => add(f.label, finalCounts.get(f)));
+      add('Не в финальном статусе', found.length - finalTotal, true);
+      gap();
+      add('External Status — все', found.length, true);
+      byStatus.forEach(([name, count]) => add(name || '(пусто)', count));
+      gap();
+      add('Transaction ID заполнен', withTx);
+      add('Transaction ID пусто', found.length - withTx);
+      if (historyFailed > 0) add('История не загрузилась', historyFailed);
+      return {
+        name: 'Итоги', header: ['Итог', 'Тикетов'], widths: [46, 12],
+        rows: out, boldRows: bold, noFilter: true,
+      };
+    };
+
     const options = {
       downloads: [{
         kind: 'state',
         label: `Excel (${ids.length} ${pluralRu(ids.length, 'тикет', 'тикета', 'тикетов')})`,
         fileName: () => stampedFileName('sostoyanie-tiketov'),
-        // Первый лист — все тикеты в порядке списка. Дальше по листу на
+        // Первый лист — «Итоги», второй — все тикеты в порядке списка. Дальше по листу на
         // каждый External Status (от самого частого), в конце — тикеты,
         // которых сайт не нашёл. Строки на листах — в том же порядке списка.
         build: () =>
           buildSheetsXlsx([
+            summarySheet(),
             { name: 'Тикеты', header, widths, rows: tableRows },
             ...byStatus.map(([name]) => ({
               name: name === '(пусто)' ? 'Без статуса' : name,
